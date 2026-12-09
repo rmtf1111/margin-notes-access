@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#f8f9f5">
+  <title>Private study desk · Margin Notes</title>
+  <style>
+    :root {
+      font: 16px/1.5 "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #192d2a;
+      background: #f8f9f5;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main {
+      min-height: 100vh;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      padding: 1.25rem;
+    }
+    .card {
+      width: min(100%, 28rem);
+      padding: clamp(1.5rem, 6vw, 3rem);
+      border: 1px solid #d9dfd6;
+      border-radius: 1rem;
+      background: #fffefa;
+      box-shadow: 0 14px 50px -32px #203e3670;
+    }
+    .brand { display: flex; align-items: center; gap: .55rem; font-weight: 650; }
+    .brand svg { width: 1.65rem; height: 1.65rem; color: #175c4c; }
+    h1 {
+      margin: 2.3rem 0 .5rem;
+      font: 400 clamp(2.05rem, 6vw, 2.8rem)/1.05 "Instrument Serif", Georgia, serif;
+      letter-spacing: -.045em;
+    }
+    p { margin: 0; color: #546660; }
+    form { margin-top: 1.65rem; }
+    label { display: block; margin-bottom: .4rem; font-weight: 600; }
+    input, button { width: 100%; border-radius: .45rem; padding: .7rem 1rem; font: inherit; }
+    input { color: #192d2a; background: #fff; border: 1px solid #8c9e94; }
+    input[aria-invalid="true"] { border-color: #973e26; }
+    button { margin-top: 1rem; border: 1px solid #175c4c; background: #175c4c; color: white; font-weight: 650; cursor: pointer; }
+    button:enabled:hover { background: #124b3e; }
+    button:disabled { opacity: .72; cursor: wait; }
+    :focus-visible { outline: 3px solid #248765; outline-offset: 3px; }
+    #status { margin-top: .75rem; font-size: .95rem; }
+    #status:empty { margin: 0; }
+    #status.error { color: #903a24; }
+    iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #f8f9f5; }
+  </style>
+</head>
+<body>
+  <main id="gate">
+    <section class="card" aria-labelledby="title">
+      <div class="brand">
+        <svg viewBox="0 0 27 27" fill="none" aria-hidden="true">
+          <rect width="27" height="27" rx="6" fill="currentColor"/>
+          <path d="M7.5 19v-5.5m6 5.5V9.5m6 9.5V6.5" stroke="#fffefa" stroke-width="2.3" stroke-linecap="round"/>
+        </svg>
+        Margin Notes
+      </div>
+      <h1 id="title">Private study desk</h1>
+      <p id="instructions"></p>
+      <noscript><p>Enable JavaScript to unlock the study desk in this browser.</p></noscript>
+      <form id="unlock" hidden>
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required aria-describedby="instructions status">
+        <button id="submit" type="submit">Unlock study desk</button>
+        <p id="status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  </main>
+  <iframe id="desk" title="Margin Notes study desk" referrerpolicy="no-referrer" hidden></iframe>
+  <script>
+    "use strict";
+    const gate = document.getElementById("gate");
+    const form = document.getElementById("unlock");
+    const password = document.getElementById("password");
+    const submit = document.getElementById("submit");
+    const status = document.getElementById("status");
+    const instructions = document.getElementById("instructions");
+    const desk = document.getElementById("desk");
+    const encoder = new TextEncoder();
+    let attempt = 0;
+
+    function linkKey() {
+      const token = new URLSearchParams(location.hash.slice(1)).get("k");
+      return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
+    }
+
+    function showGate() {
+      attempt++;
+      desk.removeAttribute("srcdoc");
+      desk.hidden = true;
+      gate.hidden = false;
+      password.value = "";
+      password.removeAttribute("aria-invalid");
+      submit.disabled = false;
+      status.textContent = "";
+      status.className = "";
+      form.hidden = true;
+      if (!linkKey()) {
+        instructions.textContent = "Open the full private link shared with you to reach the password screen.";
+      } else if (!window.crypto?.subtle) {
+        instructions.textContent = "Open the private link in a browser that supports secure connections and encryption.";
+      } else {
+        instructions.textContent = "Enter the password shared with you to open the study desk.";
+        form.hidden = false;
+      }
+    }
+
+    async function loadPackage() {
+      const response = await fetch("./site.bin", { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+      if (!response.ok) throw new Error("Package unavailable");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length <= 52 || new TextDecoder().decode(bytes.subarray(0, 8)) !== "OGLOCK01") {
+        throw new Error("Incomplete package");
+      }
+      return bytes;
+    }
+
+    async function decrypt(bytes, token, passphrase) {
+      const material = await crypto.subtle.importKey(
+        "raw", encoder.encode(`option-greeks-v1\n${token}\n${passphrase}`), "PBKDF2", false, ["deriveKey"]
+      );
+      const key = await crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt: bytes.subarray(8, 24), iterations: 600000, hash: "SHA-256" },
+        material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
+      );
+      return crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: bytes.subarray(24, 36), tagLength: 128 }, key, bytes.subarray(36)
+      );
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const token = linkKey();
+      if (!token || submit.disabled || !password.value) return;
+      const currentAttempt = ++attempt;
+      submit.disabled = true;
+      password.removeAttribute("aria-invalid");
+      status.className = "";
+      status.textContent = "Opening the study desk…";
+      let packageLoaded = false;
+      try {
+        const bytes = await loadPackage();
+        if (currentAttempt !== attempt) return;
+        packageLoaded = true;
+        const html = await decrypt(bytes, token, password.value);
+        if (currentAttempt !== attempt) return;
+        password.value = "";
+        // Keep the guide’s section links in this frame and the private link in the address bar.
+        desk.srcdoc = new TextDecoder().decode(html).replace(
+          /<head\b[^>]*>/i, '$&<base href="about:srcdoc">'
+        );
+        desk.hidden = false;
+        gate.hidden = true;
+        desk.focus();
+      } catch {
+        if (currentAttempt !== attempt) return;
+        status.className = "error";
+        if (packageLoaded) {
+          status.textContent = "This link and password didn’t unlock the study desk. Check both and try again.";
+          password.setAttribute("aria-invalid", "true");
+          password.focus();
+          password.select();
+        } else {
+          status.textContent = "The study desk couldn’t be downloaded. Check your connection and try again.";
+        }
+      } finally {
+        if (currentAttempt === attempt) submit.disabled = false;
+      }
+    });
+
+    window.addEventListener("hashchange", showGate);
+    window.addEventListener("pagehide", showGate);
+    window.addEventListener("pageshow", (event) => { if (event.persisted) showGate(); });
+    showGate();
+  </script>
+</body>
+</html>
